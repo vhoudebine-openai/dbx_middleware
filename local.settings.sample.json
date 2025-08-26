@@ -1,0 +1,13 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "DATABRICKS_HOST": "https://<your-workspace>.cloud.databricks.com",
+    "DATABRICKS_TOKEN": "<your-databricks-pat>",
+    "AZURE_STORAGE_CONNECTION_STRING": "<your-storage-connection-string>",
+    "AZURE_STORAGE_CONTAINER": "databricks-results"
+  }
+}
+
+
