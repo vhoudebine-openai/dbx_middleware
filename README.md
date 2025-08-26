@@ -154,100 +154,166 @@ Use the schema below to connect this API to ChatGPT Actions or a Custom GPT. Rep
 ```yaml
 openapi: 3.1.0
 info:
-  title: Azure Functions Databricks SQL Middleware
-  version: "1.0.0"
-  description: |
-    Proxy to Databricks SQL Statements API that adds `openaiFileResponse` with Azure Blob SAS links
-    when results are returned via external links. Use to handle large SQL result sets with ChatGPT.
+  title: Databricks SQL Proxy API
+  version: 1.0.0
+  description: >
+    A proxy Function App for Databricks SQL API.
+    - Submits SQL statements to Databricks (`POST /sql/statements`)
+    - Polls statement status and results (`GET /sql/statements/{statement_id}`)
+    - Adds `openaiFileResponse` field for simplified access to presigned result URLs.
+
 servers:
-  - url: https://<FUNCTION_APP_NAME>.azurewebsites.net/api
+  - url: https://vince-dbx-gpt-middleware.azurewebsites.net/api
+    description: Azure Function App proxy
+
 paths:
   /sql/statements:
     post:
-      summary: Submit a SQL statement to Databricks via the middleware
-      description: |
-        For large results, `disposition=EXTERNAL_LINKS` is used so files are returned as external links.
-        The middleware uploads them to Azure Blob and adds `openaiFileResponse` SAS URLs to the payload.
+      operationId: submitSqlStatement
+      summary: Submit a SQL statement
+      description: >
+        Submits a SQL statement to Databricks through the proxy. Defaults to `INLINE` disposition and `JSON_ARRAY` format.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              required: [warehouse_id, statement]
               properties:
-                statement:
-                  type: string
                 warehouse_id:
                   type: string
-                catalog:
+                  description: Target Databricks SQL warehouse ID.
+                statement:
                   type: string
-                schema:
-                  type: string
+                  description: SQL statement to execute.
                 disposition:
                   type: string
-                  default: EXTERNAL_LINKS
+                  enum: [INLINE, EXTERNAL_LINKS]
+                  default: INLINE
+                  description: Mode for fetching results.
                 format:
                   type: string
+                  enum: [JSON_ARRAY, ARROW_STREAM, CSV]
                   default: JSON_ARRAY
+                  description: Result format.
                 wait_timeout:
                   type: string
-                  default: 40s
+                  default: "40s"
+                  description: >
+                    Time to wait synchronously for statement execution (Ns format).
+                    If exceeded, execution continues asynchronously.
                 on_wait_timeout:
                   type: string
+                  enum: [CONTINUE, CANCEL]
                   default: CONTINUE
-              required: [statement, warehouse_id]
+                  description: Action when wait_timeout is exceeded.
       responses:
-        "200":
-          description: Databricks statement response, possibly with `openaiFileResponse` array
+        '200':
+          description: SQL statement accepted. May include manifest and results if completed quickly.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  statement_id:
-                    type: string
-                  result:
-                    type: object
-                  status:
-                    type: object
-                  openaiFileResponse:
-                    type: array
-                    items:
-                      type: string
-                      format: uri
-        default:
-          description: Error or passthrough from Databricks
+                $ref: '#/components/schemas/StatementResponse'
+        '400':
+          description: Bad request.
+        '401':
+          description: Unauthorized.
+        '500':
+          description: Internal server error.
+
   /sql/statements/{statement_id}:
     get:
-      summary: Get statement status and result links
+      operationId: getStatementStatus
+      summary: Get statement status and results
+      description: >
+        Polls the status of a SQL statement by ID.  
+        If `SUCCEEDED`, response includes manifest, first result chunk, and `openaiFileResponse`.  
+        Terminal states (`FAILED`, `CANCELED`, `CLOSED`) return 200 with state.  
+        After 12h in a terminal state, returns 404.
       parameters:
         - name: statement_id
           in: path
           required: true
           schema:
             type: string
+          description: Statement ID returned by `POST /sql/statements`.
       responses:
-        "200":
-          description: Databricks status/response, possibly with `openaiFileResponse` array
+        '200':
+          description: Current statement status and results (if available).
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/StatementResponse'
+        '404':
+          description: Statement not found or expired.
+        '500':
+          description: Internal server error.
+
+components:
+  schemas:
+    StatementResponse:
+      type: object
+      properties:
+        statement_id:
+          type: string
+        status:
+          type: object
+          properties:
+            state:
+              type: string
+              enum: [PENDING, RUNNING, SUCCEEDED, FAILED, CANCELED, CLOSED]
+            error:
+              type: object
+              nullable: true
+              properties:
+                error_code:
+                  type: string
+                message:
+                  type: string
+        manifest:
+          type: object
+          additionalProperties: true
+        result:
+          type: object
+          properties:
+            data:
+              type: array
+              description: Inline result rows if disposition=INLINE.
+              items:
+                type: array
+                items: {}
+            external_links:
+              type: array
+              description: Raw Databricks presigned URLs (EXTERNAL_LINKS mode).
+              items:
                 type: object
                 properties:
-                  statement_id:
+                  external_link:
                     type: string
-                  result:
-                    type: object
-                  status:
-                    type: object
-                  openaiFileResponse:
-                    type: array
-                    items:
-                      type: string
-                      format: uri
-        default:
-          description: Error or passthrough from Databricks
+                    format: uri
+                  expiration:
+                    type: string
+                    format: date-time
+                  byte_count:
+                    type: integer
+                  chunk_index:
+                    type: integer
+                  row_count:
+                    type: integer
+                  row_offset:
+                    type: integer
+                  next_chunk_index:
+                    type: integer
+                  next_chunk_internal_link:
+                    type: string
+        openaiFileResponse:
+          type: array
+          items:
+            type: string
+            format: uri
+          description: Flattened array of presigned result URLs derived from result.external_links.
+
 ```
 
 ---
